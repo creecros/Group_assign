@@ -36,6 +36,7 @@ class TaskProjectMoveModel extends TaskDuplicationModel
         $values = $this->prepare($project_id, $swimlane_id, $column_id, $category_id, $owner_id, $task);
 
         $this->checkDestinationProjectValues($values);
+        $values['position'] = $this->getBottomPosition($project_id, $values['column_id'], $values['swimlane_id']);
         $this->tagDuplicationModel->syncTaskTagsToAnotherProject($task_id, $project_id);
 
         // Check if the group is allowed for the destination project and unassign if not
@@ -73,6 +74,30 @@ class TaskProjectMoveModel extends TaskDuplicationModel
         }
 
         return true;
+    }
+
+    /**
+     * Get the position after the last task of a column and swimlane
+     *
+     * Positions can have gaps (closed, removed or moved out tasks), so the
+     * highest position is used instead of the number of tasks.
+     *
+     * @access protected
+     * @param  integer $project_id
+     * @param  integer $column_id
+     * @param  integer $swimlane_id
+     * @return integer
+     */
+    protected function getBottomPosition($project_id, $column_id, $swimlane_id)
+    {
+        $result = $this->db->table(TaskModel::TABLE)
+            ->eq('project_id', $project_id)
+            ->eq('swimlane_id', $swimlane_id)
+            ->eq('column_id', $column_id)
+            ->columns('MAX(position) AS pos')
+            ->findOne();
+
+        return empty($result) ? 1 : (int) $result['pos'] + 1;
     }
 
     /**
