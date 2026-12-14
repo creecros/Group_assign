@@ -166,6 +166,7 @@ class NewUserNotificationFilterModel extends Base
         }
         return $user['notifications_filter'] == self::FILTER_ASSIGNEE &&
                ($event_data['task']['owner_id'] == $user['id'] ||
+                $this->isSubtaskAssignee($user, $event_data) ||
                 $this->multiselectMemberModel->isMember($event_data['task']['owner_ms'], $user['id']) ||
                 $this->groupMemberModel->isMember($event_data['task']['owner_gp'], $user['id']));
     }
@@ -201,8 +202,22 @@ class NewUserNotificationFilterModel extends Base
         }
         return $user['notifications_filter'] == self::FILTER_BOTH &&
                ($event_data['task']['creator_id'] == $user['id'] || $event_data['task']['owner_id'] == $user['id'] ||
+                $this->isSubtaskAssignee($user, $event_data) ||
                 $this->multiselectMemberModel->isMember($event_data['task']['owner_ms'], $user['id']) ||
                 $this->groupMemberModel->isMember($event_data['task']['owner_gp'], $user['id']));
+    }
+
+    /**
+     * Return true if the event is about a subtask assigned to the user (as Kanboard 1.2.59 does)
+     *
+     * @access private
+     * @param  array  $user
+     * @param  array  $event_data
+     * @return boolean
+     */
+    private function isSubtaskAssignee(array $user, array $event_data)
+    {
+        return isset($event_data['subtask']['user_id']) && $event_data['subtask']['user_id'] == $user['id'];
     }
 
     /**

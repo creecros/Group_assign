@@ -536,11 +536,20 @@ class NewTaskFinderModel extends Base
      * @param  integer $task_id
      * @return string
      */
-    public function getProjectToken($task_id)
+    public function getProjectToken($task_id, $project_id = null)
     {
-        return $this->db
+        $query = $this->db
             ->table(TaskModel::TABLE)
-            ->eq(TaskModel::TABLE.'.id', $task_id)
+            ->eq(TaskModel::TABLE.'.id', $task_id);
+
+        // Kanboard >= 1.2.59 passes the project of the text being rendered: only open tasks
+        // of that project get a public link (older versions call this method without it)
+        if ($project_id !== null) {
+            $query->eq(TaskModel::TABLE.'.project_id', $project_id)
+                ->eq(TaskModel::TABLE.'.is_active', TaskModel::STATUS_OPEN);
+        }
+
+        return $query
             ->join(ProjectModel::TABLE, 'id', 'project_id')
             ->findOneColumn(ProjectModel::TABLE.'.token');
     }
