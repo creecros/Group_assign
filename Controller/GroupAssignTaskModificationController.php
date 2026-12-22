@@ -14,7 +14,10 @@ use Kanboard\Model\TaskFinderModel;
 use Kanboard\Model\TaskModel;
 use Kanboard\Model\ColorModel;
 use Kanboard\Controller\BaseController;
+use Kanboard\Core\Controller\AccessForbiddenException;
 use Kanboard\Core\Controller\PageNotFoundException;
+use Kanboard\Core\ExternalTask\AccessForbiddenException as ExternalTaskAccessForbiddenException;
+use Kanboard\Core\ExternalTask\ExternalTaskException;
 
 /**
  * Group Assign Task Modification controller
@@ -24,13 +27,41 @@ use Kanboard\Core\Controller\PageNotFoundException;
  */
 class GroupAssignTaskModificationController extends BaseController
 {
+    /**
+     * Fields that the task form must not set, same as Kanboard's TaskModificationController (1.2.58+)
+     *
+     * Moving and closing tasks have dedicated actions with their own permission checks.
+     *
+     * @var string[]
+     */
+    const PROTECTED_FIELDS = array(
+        'column_id',
+        'swimlane_id',
+        'position',
+        'is_active',
+        'creator_id',
+        'date_creation',
+        'date_completed',
+        'date_modification',
+        'date_moved',
+        'recurrence_parent',
+        'recurrence_child',
+        'external_provider',
+        'external_uri',
+    );
+
     public function assignToMe()
     {
+        $this->checkReusableGETCSRFParam();
         $task = $this->getTask();
         $values = ['id' => $task['id'], 'owner_id' => $this->userSession->getId()];
 
         if (! $this->helper->projectRole->canUpdateTask($task)) {
             throw new AccessForbiddenException(t('You are not allowed to update tasks assigned to someone else.'));
+        }
+
+        if (! $this->helper->projectRole->canChangeAssignee($task)) {
+            throw new AccessForbiddenException(t('You are not allowed to change the assignee.'));
         }
 
         $this->taskModificationModel->update($values);
@@ -44,6 +75,7 @@ class GroupAssignTaskModificationController extends BaseController
      */
     public function start()
     {
+        $this->checkReusableGETCSRFParam();
         $task = $this->getTask();
         $values = ['id' => $task['id'], 'date_started' => time()];
 
@@ -122,7 +154,7 @@ class GroupAssignTaskModificationController extends BaseController
             try {
                 $taskProvider = $this->externalTaskManager->getProvider($task['external_provider']);
                 $params['template'] = $taskProvider->getModificationFormTemplate();
-                $params['external_task'] = $taskProvider->fetch($task['external_uri']);
+                $params['external_task'] = $taskProvider->fetch($task['external_uri'], $task['project_id']);
             } catch (ExternalTaskAccessForbiddenException $e) {
                 throw new AccessForbiddenException($e->getMessage());
             } catch (ExternalTaskException $e) {
@@ -142,8 +174,15 @@ class GroupAssignTaskModificationController extends BaseController
     {
         $task = $this->getTask();
         $values = $this->request->getValues();
+        $this->helper->model->removeFields($values, self::PROTECTED_FIELDS);
         $values['id'] = $task['id'];
         $values['project_id'] = $task['project_id'];
+
+        // Kanboard 1.2.60+: enabling a recurrence requires the right to create tasks in the first column.
+        // Checked before the other assignees are stored below, so that a refusal leaves nothing behind.
+        if (method_exists($this, 'checkRecurringTaskCreation')) {
+            $this->checkRecurringTaskCreation($task['project_id'], $values, $task);
+        }
 
         $other_assignees = array();
         $assignment_errors = array();
@@ -160,6 +199,12 @@ class GroupAssignTaskModificationController extends BaseController
         }
 
         list($valid, $errors) = $this->taskValidator->validateModification($values);
+
+        // Kanboard 1.2.58+: a new assignee must be assignable in the project
+        if ($valid && isset($values['owner_id']) && $values['owner_id'] != $task['owner_id'] && method_exists($this->taskValidator, 'validateAssignee')) {
+            list($valid, $errors) = $this->taskValidator->validateAssignee($values);
+        }
+
         $errors = array_merge($errors, $assignment_errors);
         $valid = $valid && $assignments_valid;
 

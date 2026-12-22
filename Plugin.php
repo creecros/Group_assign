@@ -54,7 +54,8 @@ class Plugin extends Base
             if (file_exists('ChangeLog')) {
                 $applications_version = trim(file_get_contents('ChangeLog', false, null, 8, 6), ' ');
                 $clean_appversion = preg_replace('/\s+/', '', $applications_version);
-                $load_new_classes = version_compare($clean_appversion, '1.2.6', '<');
+                // Kanboard 1.2.6 and later get the current classes (since 5c1a2d3 this comparison was inverted)
+                $load_new_classes = version_compare($clean_appversion, '1.2.6', '>=');
             }
         } else {
             $load_new_classes = version_compare($applications_version, '1.2.5', '>');
@@ -198,6 +199,10 @@ class Plugin extends Base
 
         //Roles
         $this->template->hook->attach('template:config:application', 'group_assign:config/toggle');
+
+        // The task forms post to these controllers: same project role as Kanboard's own task controllers
+        $this->projectAccessMap->add('GroupAssignTaskCreationController', '*', Role::PROJECT_MEMBER);
+        $this->projectAccessMap->add('GroupAssignTaskModificationController', '*', Role::PROJECT_MEMBER);
 
         if ($this->configModel->get('enable_am_group_management', '2') == 1) {
             $this->applicationAccessMap->add('GroupListController', '*', Role::APP_MANAGER);

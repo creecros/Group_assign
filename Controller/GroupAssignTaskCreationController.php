@@ -3,10 +3,31 @@
 namespace Kanboard\Plugin\Group_assign\Controller;
 
 use Kanboard\Controller\BaseController;
+use Kanboard\Core\Controller\AccessForbiddenException;
 use Kanboard\Core\Controller\PageNotFoundException;
 
 class GroupAssignTaskCreationController extends BaseController
 {
+    /**
+     * Fields that the task form must not set, same as Kanboard's TaskCreationController (1.2.58+)
+     *
+     * @var string[]
+     */
+    const PROTECTED_FIELDS = array(
+        'id',
+        'creator_id',
+        'is_active',
+        'position',
+        'date_creation',
+        'date_completed',
+        'date_modification',
+        'date_moved',
+        'recurrence_parent',
+        'recurrence_child',
+        'external_provider',
+        'external_uri',
+    );
+
     /**
      * Display a form to create a new task
      *
@@ -46,7 +67,19 @@ class GroupAssignTaskCreationController extends BaseController
     {
         $project = $this->getProject();
         $values = $this->request->getValues();
+        $this->helper->model->removeFields($values, self::PROTECTED_FIELDS);
         $values['project_id'] = $project['id'];
+
+        // Same rule as Kanboard for the assignee, applied to the assigned group and the other assignees too
+        if (! $this->helper->projectRole->canChangeAssignee($values)) {
+            unset($values['owner_id'], $values['owner_gp'], $values['owner_ms']);
+        }
+
+        // Kanboard 1.2.60+: enabling a recurrence requires the right to create tasks in the first column
+        if (method_exists($this, 'checkRecurringTaskCreation')) {
+            $this->checkRecurringTaskCreation($project['id'], $values);
+        }
+
         $files = $this->request->getFileInfo('files');
 
         $screenshot = null;
@@ -65,7 +98,7 @@ class GroupAssignTaskCreationController extends BaseController
         if (! $valid) {
             $this->flash->failure(t('Unable to create your task.'));
             $this->show($values, $screenshot, $files, $errors);
-        } elseif (! $this->helper->projectRole->canCreateTaskInColumn($project['id'], $values['column_id'])) {
+        } elseif (! $this->helper->projectRole->canCreateTaskInColumn($project['id'], isset($values['column_id']) ? $values['column_id'] : 0)) {
             $this->flash->failure(t('You cannot create tasks in this column.'));
             $this->response->redirect($this->helper->url->to('BoardViewController', 'show', array('project_id' => $project['id'])), true);
         } else {
@@ -135,13 +168,60 @@ class GroupAssignTaskCreationController extends BaseController
         $project = $this->getProject();
         $values = $this->request->getValues();
 
-        if (isset($values['project_ids'])) {
-            foreach ($values['project_ids'] as $project_id) {
-                $this->taskProjectDuplicationModel->duplicateToProject($values['task_id'], $project_id);
-            }
+        if (empty($values['task_id']) || empty($values['project_ids']) || ! is_array($values['project_ids'])) {
+            $this->response->redirect($this->helper->url->to('BoardViewController', 'show', array('project_id' => $project['id'])), true);
+            return;
+        }
+
+        // Same checks as Kanboard's TaskCreationController::duplicateProjects()
+        $sourceTaskId = (int) $values['task_id'];
+        $sourceTask = $this->taskFinderModel->getById($sourceTaskId);
+
+        if (empty($sourceTask)) {
+            throw new PageNotFoundException();
+        }
+
+        if ((int) $sourceTask['project_id'] !== (int) $project['id']) {
+            throw new AccessForbiddenException();
+        }
+
+        if (! $this->helper->user->hasProjectAccess('TaskCreationController', 'duplicateProjects', $sourceTask['project_id'])) {
+            throw new AccessForbiddenException();
+        }
+
+        $project_ids = array_filter(array_map('intval', $values['project_ids']), function ($project_id) {
+            return $project_id > 0;
+        });
+
+        // Check every destination before duplicating, so a forbidden project does not leave partial copies
+        foreach ($project_ids as $project_id) {
+            $this->checkDuplicationDestination($project_id, $sourceTask['column_id']);
+        }
+
+        foreach ($project_ids as $project_id) {
+            $this->taskProjectDuplicationModel->duplicateToProject($sourceTaskId, $project_id);
         }
 
         $this->response->redirect($this->helper->url->to('BoardViewController', 'show', array('project_id' => $project['id'])), true);
+    }
+
+    /**
+     * Check that the user can create a task in a duplication destination
+     *
+     * Uses Kanboard's own check (1.2.58+); before that, the user must at least be allowed to create tasks in that project.
+     *
+     * @access private
+     * @param  integer $project_id
+     * @param  integer $column_id
+     * @throws AccessForbiddenException
+     */
+    private function checkDuplicationDestination($project_id, $column_id)
+    {
+        if (method_exists($this, 'checkDestinationTaskCreation')) {
+            $this->checkDestinationTaskCreation($project_id, $column_id);
+        } elseif (! $this->helper->user->hasProjectAccess('TaskCreationController', 'save', $project_id)) {
+            throw new AccessForbiddenException();
+        }
     }
 
     /**
@@ -157,7 +237,7 @@ class GroupAssignTaskCreationController extends BaseController
             $this->chooseProjects($project, $task_id);
         } elseif (isset($values['another_task']) && $values['another_task'] == 1) {
             $this->show(array(
-                'owner_id' => $values['owner_id'],
+                'owner_id' => isset($values['owner_id']) ? $values['owner_id'] : 0,
                 'color_id' => $values['color_id'],
                 'category_id' => isset($values['category_id']) ? $values['category_id'] : 0,
                 'column_id' => $values['column_id'],
@@ -203,6 +283,13 @@ class GroupAssignTaskCreationController extends BaseController
         $task = $this->taskFinderModel->getById($task_id);
         $projects = $this->projectUserRoleModel->getActiveProjectsByUser($this->userSession->getId());
         unset($projects[$project['id']]);
+
+        // Offer only the projects that duplicateProjects() accepts for this task (Kanboard 1.2.58+)
+        if (method_exists($this, 'canCreateTaskInDestination')) {
+            $projects = array_filter($projects, function ($project_id) use ($task) {
+                return $this->canCreateTaskInDestination($project_id, $task['column_id']);
+            }, ARRAY_FILTER_USE_KEY);
+        }
 
         $this->response->html($this->template->render('task_creation/duplicate_projects', array(
             'project' => $project,
