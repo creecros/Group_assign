@@ -195,7 +195,7 @@ class GroupAssignTaskCreationController extends BaseController
 
         // Check every destination before duplicating, so a forbidden project does not leave partial copies
         foreach ($project_ids as $project_id) {
-            $this->checkDuplicationDestination($project_id, $sourceTask['column_id']);
+            $this->checkDuplicationDestination($project_id, $sourceTask);
         }
 
         foreach ($project_ids as $project_id) {
@@ -209,16 +209,17 @@ class GroupAssignTaskCreationController extends BaseController
      * Check that the user can create a task in a duplication destination
      *
      * Uses Kanboard's own check (1.2.58+); before that, the user must at least be allowed to create tasks in that project.
+     * Kanboard after 1.2.60 requires the task as third argument (recurring tasks); older versions ignore it.
      *
      * @access private
      * @param  integer $project_id
-     * @param  integer $column_id
+     * @param  array   $task
      * @throws AccessForbiddenException
      */
-    private function checkDuplicationDestination($project_id, $column_id)
+    private function checkDuplicationDestination($project_id, array $task)
     {
         if (method_exists($this, 'checkDestinationTaskCreation')) {
-            $this->checkDestinationTaskCreation($project_id, $column_id);
+            $this->checkDestinationTaskCreation($project_id, $task['column_id'], $task);
         } elseif (! $this->helper->user->hasProjectAccess('TaskCreationController', 'save', $project_id)) {
             throw new AccessForbiddenException();
         }
@@ -287,7 +288,7 @@ class GroupAssignTaskCreationController extends BaseController
         // Offer only the projects that duplicateProjects() accepts for this task (Kanboard 1.2.58+)
         if (method_exists($this, 'canCreateTaskInDestination')) {
             $projects = array_filter($projects, function ($project_id) use ($task) {
-                return $this->canCreateTaskInDestination($project_id, $task['column_id']);
+                return $this->canCreateTaskInDestination($project_id, $task['column_id'], $task);
             }, ARRAY_FILTER_USE_KEY);
         }
 
