@@ -256,6 +256,40 @@ class GroupAssignTaskCreationControllerTest extends Base
         }
     }
 
+    public function testDuplicateProjectsWithRecurringTaskWhenFirstColumnIsBlocked()
+    {
+        if (! method_exists(BaseController::class, 'canCreateRecurringTask')) {
+            $this->markTestSkipped('Kanboard after 1.2.60 checks the first column when a recurring task is copied');
+        }
+
+        $this->createProjects();
+        $projectRoleModel = new ProjectRoleModel($this->container);
+        $projectUserRoleModel = new ProjectUserRoleModel($this->container);
+        $columnRestrictionModel = new ColumnRestrictionModel($this->container);
+        $taskCreationModel = new TaskCreationModel($this->container);
+
+        $this->assertEquals(1, $projectRoleModel->create(2, 'Creator'));
+        $this->assertTrue($projectUserRoleModel->addUser(2, 2, 'Creator'));
+        $this->assertEquals(1, $columnRestrictionModel->create(2, 1, 5, ColumnRestrictionModel::RULE_BLOCK_TASK_CREATION));
+        $this->assertEquals(2, $taskCreationModel->create(array(
+            'project_id'         => 1,
+            'column_id'          => 2,
+            'title'              => 'Recurring task',
+            'recurrence_status'  => TaskModel::RECURRING_STATUS_PENDING,
+            'recurrence_trigger' => TaskModel::RECURRING_TRIGGER_CLOSE,
+        )));
+        $this->buildRequest(array('task_id' => 2, 'project_ids' => array(2)), 'none');
+
+        $controller = new GroupAssignTaskCreationController($this->container);
+
+        try {
+            $controller->duplicateProjects();
+            $this->fail('Recurring tasks are created in the first column, so its restrictions must be applied');
+        } catch (AccessForbiddenException $e) {
+            $this->assertEquals(0, $this->container['taskFinderModel']->countByProjectId(2));
+        }
+    }
+
     public function testDuplicateProjectsListExcludesProjectsWhereUserIsViewer()
     {
         $this->createProjects();
