@@ -29,9 +29,10 @@ class TaskProjectMoveModel extends TaskDuplicationModel
      * @param  integer    $category_id
      * @param  integer    $owner_id
      * @param  boolean    $reopen      Open the task if it is closed (Kanboard 1.2.60+ passes false when the user may not)
+     * @param  boolean    $automatic   Move configured as an automatic action: the user's role is not checked (passed by name by Kanboard after 1.2.60)
      * @return boolean
      */
-    public function moveToProject($task_id, $project_id, $swimlane_id = null, $column_id = null, $category_id = null, $owner_id = null, $reopen = true)
+    public function moveToProject($task_id, $project_id, $swimlane_id = null, $column_id = null, $category_id = null, $owner_id = null, $reopen = true, $automatic = false)
     {
         $task = $this->taskFinderModel->getById($task_id);
         $values = $this->prepare($project_id, $swimlane_id, $column_id, $category_id, $owner_id, $task);
@@ -41,6 +42,13 @@ class TaskProjectMoveModel extends TaskDuplicationModel
         }
 
         $this->checkDestinationProjectValues($values);
+
+        // Kanboard after 1.2.60: a move must not give the user new rights over the task. Checked before anything is changed.
+        if (! $automatic && $this->userSession->isLogged() && method_exists($this->helper->projectRole, 'canTransferTask') &&
+            ! $this->helper->projectRole->canTransferTask($task, $values + $task)) {
+            return false;
+        }
+
         $values['position'] = $this->getBottomPosition($project_id, $values['column_id'], $values['swimlane_id']);
         $this->tagDuplicationModel->syncTaskTagsToAnotherProject($task_id, $project_id);
 
